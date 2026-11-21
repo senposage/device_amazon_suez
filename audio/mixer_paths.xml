@@ -86,6 +86,10 @@
 		<path name="adc2" />
 		<ctl name="Audio_Preamp1_Switch" value="AIN1"/>
 		<ctl name="Audio_Preamp2_Switch" value="AIN3"/>
+		<!-- The board microphone is wired through ADC1/AIN1.  Without these
+		     gain stages, raw ALSA capture is effectively silent. -->
+		<ctl name="Audio_PGA1_Setting" value="32Db"/>
+		<ctl name="MIC Boost Volume" value="8 8"/>
 	</path>
 
 	<path name="back-mic">
