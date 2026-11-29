@@ -9,6 +9,7 @@ ORIGINAL = bytes.fromhex("f5 f7")
 REPLACEMENT = bytes.fromhex("5c e0")
 ORIGINAL_SHA256 = "d0431fadd4f8d01aefc6961a5e147050823baa15a0236d1e9707a25b1e129f1f"
 PATCHED_SHA256 = "afe837dc8edbc46953685d8b23caf72d68083b6ab74a7787a6be1c18d99722c2"
+BUFFER_PATCHED_SHA256 = "bca975134cec9fea92bf8ada7088da43c6690b60f4c35d676126c4bab385754a"
 
 
 def digest(data):
@@ -23,7 +24,7 @@ def main():
     data = bytearray(path.read_bytes())
     current_digest = digest(data)
 
-    if current_digest == PATCHED_SHA256:
+    if current_digest in (PATCHED_SHA256, BUFFER_PATCHED_SHA256):
         return
     if current_digest != ORIGINAL_SHA256:
         raise SystemExit(f"{path}: unexpected sha256 {current_digest}")

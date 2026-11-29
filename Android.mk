@@ -28,6 +28,34 @@ ifneq ($(TARGET_SIMULATOR),true)
 include $(call first-makefiles-under,$(LOCAL_PATH))
 endif
 
+# first-makefiles-under updates LOCAL_PATH as it descends into subtrees.
+# my-dir may only be called before the first nested include on this Make
+# version, so reset it to this known in-tree path explicitly.
+LOCAL_PATH := device/amazon/suez
+
+# The MTK Bluetooth vendor library links against the release NVRAM blob.
+# The blob is installed by suez-vendor.mk as libnvram.so, but Make still
+# needs a named module to produce the ABI TOC used while linking
+# libbluetooth_mtk.  Keep this module uninstallable so ownership of the
+# installed file remains with the generated proprietary vendor makefile.
+include $(CLEAR_VARS)
+LOCAL_MODULE := libnvram_vendor
+LOCAL_MODULE_CLASS := SHARED_LIBRARIES
+LOCAL_MODULE_SUFFIX := .so
+LOCAL_SRC_FILES_32 := ../../../vendor/amazon/suez/proprietary/vendor/lib/libnvram.so
+LOCAL_SRC_FILES_64 := ../../../vendor/amazon/suez/proprietary/vendor/lib64/libnvram.so
+LOCAL_MULTILIB := both
+LOCAL_PROPRIETARY_MODULE := true
+LOCAL_UNINSTALLABLE_MODULE := true
+# These release blobs are already stripped.  Re-stripping a multilib
+# uninstallable prebuilt makes the 32-bit output overwrite the 64-bit link
+# input on this legacy Make build.
+LOCAL_STRIP_MODULE := false
+# The vendor makefile installs this blob's legacy dependencies directly;
+# they intentionally do not have Make modules of their own.
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
+
 include $(CLEAR_VARS)
 
 FIRMWARE_SYMLINK := $(TARGET_OUT_ETC)/firmware

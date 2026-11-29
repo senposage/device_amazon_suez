@@ -85,6 +85,14 @@ LOCAL_PROPRIETARY_MODULE := true
 include $(BUILD_SHARED_LIBRARY)
 
 include $(CLEAR_VARS)
+LOCAL_MODULE := libshim_camera_ui
+LOCAL_SRC_FILES := camera_ui.cpp
+LOCAL_SHARED_LIBRARIES := libui
+LOCAL_MULTILIB := 32
+LOCAL_PROPRIETARY_MODULE := true
+include $(BUILD_SHARED_LIBRARY)
+
+include $(CLEAR_VARS)
 LOCAL_SRC_FILES := aeabi.c
 LOCAL_MODULE := libshim_aeabi
 LOCAL_MODULE_TAGS := optional

@@ -1,0 +1,49 @@
+diff --git a/src/com/android/gallery3d/app/GalleryActivity.java b/src/com/android/gallery3d/app/GalleryActivity.java
+index 5275df808..ba6385868 100755
+--- a/src/com/android/gallery3d/app/GalleryActivity.java
++++ b/src/com/android/gallery3d/app/GalleryActivity.java
+@@ -452,6 +452,11 @@ public final class GalleryActivity extends AbstractGalleryActivity implements On
+                 }
+             } else {
+                 Path itemPath = dm.findPathByUri(uri, contentType);
++                if (itemPath == null || !(dm.getMediaObject(itemPath) instanceof MediaItem)) {
++                    Toast.makeText(this, R.string.no_such_item, Toast.LENGTH_LONG).show();
++                    finish();
++                    return;
++                }
+                 Path albumPath = dm.getDefaultSetOf(itemPath);
+ 
+                 data.putString(PhotoPage.KEY_MEDIA_ITEM_PATH, itemPath.toString());
+diff --git a/src/com/android/gallery3d/data/LocalSource.java b/src/com/android/gallery3d/data/LocalSource.java
+index 810aef474..2ec7ebf27 100644
+--- a/src/com/android/gallery3d/data/LocalSource.java
++++ b/src/com/android/gallery3d/data/LocalSource.java
+@@ -67,16 +67,18 @@ class LocalSource extends MediaSource {
+         mMatcher.add("/local/image/item/*", LOCAL_IMAGE_ITEM);
+         mMatcher.add("/local/video/item/*", LOCAL_VIDEO_ITEM);
+ 
+-        mUriMatcher.addURI(MediaStore.AUTHORITY,
+-                "external/images/media/#", LOCAL_IMAGE_ITEM);
+-        mUriMatcher.addURI(MediaStore.AUTHORITY,
+-                "external/video/media/#", LOCAL_VIDEO_ITEM);
+-        mUriMatcher.addURI(MediaStore.AUTHORITY,
+-                "external/images/media", LOCAL_IMAGE_ALBUM);
+-        mUriMatcher.addURI(MediaStore.AUTHORITY,
+-                "external/video/media", LOCAL_VIDEO_ALBUM);
+-        mUriMatcher.addURI(MediaStore.AUTHORITY,
+-                "external/file", LOCAL_ALL_ALBUM);
++        for (String volume : new String[] {
++                MediaStore.VOLUME_EXTERNAL, MediaStore.VOLUME_EXTERNAL_PRIMARY}) {
++            mUriMatcher.addURI(MediaStore.AUTHORITY,
++                    volume + "/images/media/#", LOCAL_IMAGE_ITEM);
++            mUriMatcher.addURI(MediaStore.AUTHORITY,
++                    volume + "/video/media/#", LOCAL_VIDEO_ITEM);
++            mUriMatcher.addURI(MediaStore.AUTHORITY,
++                    volume + "/images/media", LOCAL_IMAGE_ALBUM);
++            mUriMatcher.addURI(MediaStore.AUTHORITY,
++                    volume + "/video/media", LOCAL_VIDEO_ALBUM);
++            mUriMatcher.addURI(MediaStore.AUTHORITY, volume + "/file", LOCAL_ALL_ALBUM);
++        }
+     }
+ 
+     @Override

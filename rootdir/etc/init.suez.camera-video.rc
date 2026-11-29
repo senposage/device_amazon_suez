@@ -1,0 +1,2 @@
+on init
+    setprop vendor.camera.suez.raw_video true

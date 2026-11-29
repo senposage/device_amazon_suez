@@ -1,0 +1,2 @@
+# The PowerVR buffer worker uses bionic select(), which passes a null signal mask.
+pselect6: arg5 == 0

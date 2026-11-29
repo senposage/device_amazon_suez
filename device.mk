@@ -126,7 +126,8 @@ PRODUCT_PACKAGES += \
     bromite-webview
 
 # Camera
-#PRODUCT_COPY_FILES += \
+PRODUCT_COPY_FILES += \
+    $(DEVICE)/rootdir/etc/init.suez.camera-video.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.suez.camera-video.rc
 
 # DRM
 PRODUCT_PACKAGES += \
@@ -150,7 +151,7 @@ PRODUCT_COPY_FILES += \
     $(DEVICE)/media/media_codecs_performance.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_performance.xml \
     $(DEVICE)/media/media_codecs_mediatek_audio.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_mediatek_audio.xml \
     $(DEVICE)/media/media_codecs_mediatek_video.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_mediatek_video.xml \
-    $(DEVICE)/media/media_profiles.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles.xml \
+    $(DEVICE)/media/media_profiles.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml \
     $(DEVICE)/media/mtk_omx_core.cfg:system/etc/mtk_omx_core.cfg
 
 PRODUCT_COPY_FILES += \
@@ -186,6 +187,7 @@ PRODUCT_PACKAGES += \
     libshim_sensor \
     libshim_xlog \
     libshim_camera \
+    libshim_camera_ui \
     libshim_audio \
     libshim_aeabi
 
@@ -214,6 +216,7 @@ PRODUCT_BUILD_PROP_OVERRIDES += BUILD_UTC_DATE=0
 # Seccomp
 PRODUCT_COPY_FILES += \
     $(DEVICE)/seccomp/mediacodec-seccomp.policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/mediacodec.policy \
+    $(DEVICE)/seccomp/mediaswcodec-seccomp.policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/mediaswcodec.policy \
     $(DEVICE)/seccomp/mediaextractor-seccomp.policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/mediaextractor.policy
 
 # call dalvik heap config

@@ -14,7 +14,7 @@ LOCAL_SRC_FILES := \
 LOCAL_SHARED_LIBRARIES := \
 	liblog \
 	libcutils \
-	libnvram
+	libnvram_vendor
 
 LOCAL_C_INCLUDES := \
 	$(LOCAL_PATH)/include \
@@ -29,6 +29,7 @@ LOCAL_MODULE := libbluetooth_mtk
 LOCAL_PROPRIETARY_MODULE := true
 LOCAL_MODULE_OWNER := mtk
 LOCAL_PRELINK_MODULE := false
+LOCAL_MULTILIB := first
 
 include $(BUILD_SHARED_LIBRARY)
 
@@ -53,6 +54,7 @@ LOCAL_MODULE := libbt-vendor
 LOCAL_PROPRIETARY_MODULE := true
 LOCAL_MODULE_OWNER := mtk
 LOCAL_PRELINK_MODULE := false
+LOCAL_MULTILIB := first
 
 include $(BUILD_SHARED_LIBRARY)
 endif
