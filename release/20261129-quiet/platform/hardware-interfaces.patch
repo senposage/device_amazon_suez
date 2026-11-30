@@ -1,0 +1,525 @@
+diff --git a/audio/core/all-versions/default/Device.cpp b/audio/core/all-versions/default/Device.cpp
+index 6260ba1979..55cec37712 100644
+--- a/audio/core/all-versions/default/Device.cpp
++++ b/audio/core/all-versions/default/Device.cpp
+@@ -196,7 +196,7 @@ std::tuple<Result, sp<IStreamIn>> Device::openInputStreamImpl(
+     ALOGV("open_input_stream status %d stream %p", status, halStream);
+     sp<IStreamIn> streamIn;
+     if (status == OK) {
+-        streamIn = new StreamIn(this, halStream);
++        streamIn = new StreamIn(this, halStream, static_cast<audio_devices_t>(device.device));
+         ++mOpenedStreamsCount;
+     }
+     status_t convertStatus = HidlUtils::audioConfigFromHal(halConfig, suggestedConfig);
+@@ -374,7 +374,7 @@ Return<void> Device::debugDump(const hidl_handle& fd) {
+ #endif
+ 
+ Return<void> Device::debug(const hidl_handle& fd, const hidl_vec<hidl_string>& /* options */) {
+-    if (fd.getNativeHandle() != nullptr && fd->numFds == 1) {
++    if (mDevice->dump != nullptr && fd.getNativeHandle() != nullptr && fd->numFds == 1) {
+         analyzeStatus("dump", mDevice->dump(mDevice, fd->data[0]));
+     }
+     return Void();
+diff --git a/audio/core/all-versions/default/StreamIn.cpp b/audio/core/all-versions/default/StreamIn.cpp
+index d38e225c0e..a2b44d93dd 100644
+--- a/audio/core/all-versions/default/StreamIn.cpp
++++ b/audio/core/all-versions/default/StreamIn.cpp
+@@ -24,11 +24,15 @@
+ //#define LOG_NDEBUG 0
+ #define ATRACE_TAG ATRACE_TAG_AUDIO
+ 
++#include <algorithm>
++#include <android-base/parseint.h>
++#include <android-base/properties.h>
+ #include <android/log.h>
+ #include <hardware/audio.h>
+ #include <utils/Trace.h>
+ #include <memory>
+ #include <cmath>
++#include <cstring>
+ 
+ namespace android {
+ namespace hardware {
+@@ -38,14 +42,37 @@ namespace implementation {
+ 
+ namespace {
+ 
++bool usesSuezLegacyAudio(const Device& device) {
++    const auto* module = device.device()->common.module;
++    return MAJOR_VERSION == 2 && module != nullptr && module->name != nullptr &&
++            std::strcmp(module->name, "MTK Audio HW HAL") == 0 &&
++            ::android::base::GetProperty("ro.product.device", "") == "suez";
++}
++
++void boostBuiltInMicPcm16(int16_t* samples, size_t count) {
++    // 10^(3.5/20), rounded to a Q14 multiplier.
++    constexpr int32_t kScale = 1 << 14;
++    constexpr int32_t kGain = 24514;
++    for (size_t i = 0; i < count; ++i) {
++        int32_t scaled = samples[i] * kGain;
++        scaled += scaled < 0 ? -(kScale / 2) : kScale / 2;
++        samples[i] = std::clamp<int32_t>(scaled / kScale, INT16_MIN, INT16_MAX);
++    }
++}
++
+ class ReadThread : public Thread {
+    public:
+     // ReadThread's lifespan never exceeds StreamIn's lifespan.
+-    ReadThread(std::atomic<bool>* stop, audio_stream_in_t* stream, StreamIn::CommandMQ* commandMQ,
+-               StreamIn::DataMQ* dataMQ, StreamIn::StatusMQ* statusMQ, EventFlag* efGroup)
++    ReadThread(std::atomic<bool>* stop, audio_stream_in_t* stream, bool supportsCapturePosition,
++               const std::atomic<audio_devices_t>& inputDevice, bool boostPcm16,
++               StreamIn::CommandMQ* commandMQ, StreamIn::DataMQ* dataMQ,
++               StreamIn::StatusMQ* statusMQ, EventFlag* efGroup)
+         : Thread(false /*canCallJava*/),
+           mStop(stop),
+           mStream(stream),
++          mSupportsCapturePosition(supportsCapturePosition),
++          mInputDevice(inputDevice),
++          mBoostPcm16(boostPcm16),
+           mCommandMQ(commandMQ),
+           mDataMQ(dataMQ),
+           mStatusMQ(statusMQ),
+@@ -60,6 +87,9 @@ class ReadThread : public Thread {
+    private:
+     std::atomic<bool>* mStop;
+     audio_stream_in_t* mStream;
++    const bool mSupportsCapturePosition;
++    const std::atomic<audio_devices_t>& mInputDevice;
++    const bool mBoostPcm16;
+     StreamIn::CommandMQ* mCommandMQ;
+     StreamIn::DataMQ* mDataMQ;
+     StreamIn::StatusMQ* mStatusMQ;
+@@ -87,6 +117,13 @@ void ReadThread::doRead() {
+     ssize_t readResult = mStream->read(mStream, &mBuffer[0], requestedToRead);
+     mStatus.retval = Result::OK;
+     if (readResult >= 0) {
++        if (mBoostPcm16) {
++            const auto device = mInputDevice.load(std::memory_order_relaxed);
++            if (device == AUDIO_DEVICE_IN_BUILTIN_MIC || device == AUDIO_DEVICE_IN_BACK_MIC) {
++                boostBuiltInMicPcm16(reinterpret_cast<int16_t*>(mBuffer.get()),
++                                    readResult / sizeof(int16_t));
++            }
++        }
+         mStatus.reply.read = readResult;
+         if (!mDataMQ->write(&mBuffer[0], readResult)) {
+             ALOGW("data message queue write failed");
+@@ -98,7 +135,8 @@ void ReadThread::doRead() {
+ 
+ void ReadThread::doGetCapturePosition() {
+     mStatus.retval = StreamIn::getCapturePositionImpl(
+-        mStream, &mStatus.reply.capturePosition.frames, &mStatus.reply.capturePosition.time);
++            mStream, mSupportsCapturePosition, &mStatus.reply.capturePosition.frames,
++            &mStatus.reply.capturePosition.time);
+ }
+ 
+ bool ReadThread::threadLoop() {
+@@ -138,9 +176,11 @@ bool ReadThread::threadLoop() {
+ 
+ }  // namespace
+ 
+-StreamIn::StreamIn(const sp<Device>& device, audio_stream_in_t* stream)
++StreamIn::StreamIn(const sp<Device>& device, audio_stream_in_t* stream, audio_devices_t inputDevice)
+     : mDevice(device),
+       mStream(stream),
++      mUsesSuezLegacyAudio(usesSuezLegacyAudio(*device)),
++      mInputDevice(inputDevice),
+       mStreamCommon(new Stream(&stream->common)),
+       mStreamMmap(new StreamMmap<audio_stream_in_t>(stream)),
+       mEfGroup(nullptr),
+@@ -253,7 +293,11 @@ Return<AudioDevice> StreamIn::getDevice() {
+ }
+ 
+ Return<Result> StreamIn::setDevice(const DeviceAddress& address) {
+-    return mStreamCommon->setDevice(address);
++    auto result = mStreamCommon->setDevice(address);
++    if (mUsesSuezLegacyAudio && result.isOk() && result == Result::OK) {
++        mInputDevice.store(static_cast<audio_devices_t>(address.device), std::memory_order_relaxed);
++    }
++    return result;
+ }
+ 
+ Return<void> StreamIn::getParameters(const hidl_vec<hidl_string>& keys, getParameters_cb _hidl_cb) {
+@@ -261,7 +305,20 @@ Return<void> StreamIn::getParameters(const hidl_vec<hidl_string>& keys, getParam
+ }
+ 
+ Return<Result> StreamIn::setParameters(const hidl_vec<ParameterValue>& parameters) {
+-    return mStreamCommon->setParameters(parameters);
++    auto result = mStreamCommon->setParameters(parameters);
++    if (mUsesSuezLegacyAudio && result.isOk() && result == Result::OK) {
++        for (const auto& parameter : parameters) {
++            if (parameter.key != AudioParameter::keyRouting) continue;
++            int64_t route;
++            if (::android::base::ParseInt<int64_t>(parameter.value.c_str(), &route,
++                                                  INT32_MIN, UINT32_MAX)) {
++                mInputDevice.store(static_cast<audio_devices_t>(static_cast<uint32_t>(route)),
++                                   std::memory_order_relaxed);
++            }
++            break;
++        }
++    }
++    return result;
+ }
+ 
+ Return<void> StreamIn::debugDump(const hidl_handle& fd) {
+@@ -390,9 +447,11 @@ Return<void> StreamIn::prepareForReading(uint32_t frameSize, uint32_t framesCoun
+     }
+ 
+     // Create and launch the thread.
+-    sp<ReadThread> tempReadThread =
+-            new ReadThread(&mStopReadThread, mStream, tempCommandMQ.get(), tempDataMQ.get(),
+-                           tempStatusMQ.get(), tempElfGroup.get());
++    const bool boostPcm16 = mUsesSuezLegacyAudio &&
++            mStream->common.get_format(&mStream->common) == AUDIO_FORMAT_PCM_16_BIT;
++    sp<ReadThread> tempReadThread = new ReadThread(
++            &mStopReadThread, mStream, !mUsesSuezLegacyAudio, mInputDevice, boostPcm16,
++            tempCommandMQ.get(), tempDataMQ.get(), tempStatusMQ.get(), tempElfGroup.get());
+     if (!tempReadThread->init()) {
+         ALOGW("failed to start reader thread: %s", strerror(-status));
+         sendError(Result::INVALID_ARGUMENTS);
+@@ -422,13 +481,13 @@ Return<uint32_t> StreamIn::getInputFramesLost() {
+ }
+ 
+ // static
+-Result StreamIn::getCapturePositionImpl(audio_stream_in_t* stream, uint64_t* frames,
+-                                        uint64_t* time) {
++Result StreamIn::getCapturePositionImpl(audio_stream_in_t* stream, bool supportsCapturePosition,
++                                        uint64_t* frames, uint64_t* time) {
+     // HAL may have a stub function, always returning ENOSYS, don't
+     // spam the log in this case.
+     static const std::vector<int> ignoredErrors{ENOSYS};
+     Result retval(Result::NOT_SUPPORTED);
+-    if (stream->get_capture_position == NULL) return retval;
++    if (!supportsCapturePosition || stream->get_capture_position == nullptr) return retval;
+     int64_t halFrames, halTime;
+     retval = Stream::analyzeStatus("get_capture_position",
+                                    stream->get_capture_position(stream, &halFrames, &halTime),
+@@ -442,7 +501,8 @@ Result StreamIn::getCapturePositionImpl(audio_stream_in_t* stream, uint64_t* fra
+ 
+ Return<void> StreamIn::getCapturePosition(getCapturePosition_cb _hidl_cb) {
+     uint64_t frames = 0, time = 0;
+-    Result retval = getCapturePositionImpl(mStream, &frames, &time);
++    // The Suez MTK input stream does not implement this optional callback.
++    Result retval = getCapturePositionImpl(mStream, !mUsesSuezLegacyAudio, &frames, &time);
+     _hidl_cb(retval, frames, time);
+     return Void();
+ }
+diff --git a/audio/core/all-versions/default/include/core/default/StreamIn.h b/audio/core/all-versions/default/include/core/default/StreamIn.h
+index 24f994406c..7b97a68eb0 100644
+--- a/audio/core/all-versions/default/include/core/default/StreamIn.h
++++ b/audio/core/all-versions/default/include/core/default/StreamIn.h
+@@ -50,7 +50,7 @@ struct StreamIn : public IStreamIn {
+     typedef MessageQueue<uint8_t, kSynchronizedReadWrite> DataMQ;
+     typedef MessageQueue<ReadStatus, kSynchronizedReadWrite> StatusMQ;
+ 
+-    StreamIn(const sp<Device>& device, audio_stream_in_t* stream);
++    StreamIn(const sp<Device>& device, audio_stream_in_t* stream, audio_devices_t inputDevice);
+ 
+     // Methods from ::android::hardware::audio::CPP_VERSION::IStream follow.
+     Return<uint64_t> getFrameSize() override;
+@@ -116,12 +116,14 @@ struct StreamIn : public IStreamIn {
+     Return<Result> setMicrophoneDirection(MicrophoneDirection direction) override;
+     Return<Result> setMicrophoneFieldDimension(float zoom) override;
+ #endif
+-    static Result getCapturePositionImpl(audio_stream_in_t* stream, uint64_t* frames,
+-                                         uint64_t* time);
++    static Result getCapturePositionImpl(audio_stream_in_t* stream, bool supportsCapturePosition,
++                                         uint64_t* frames, uint64_t* time);
+ 
+    private:
+     const sp<Device> mDevice;
+     audio_stream_in_t* mStream;
++    const bool mUsesSuezLegacyAudio;
++    std::atomic<audio_devices_t> mInputDevice;
+     const sp<Stream> mStreamCommon;
+     const sp<StreamMmap<audio_stream_in_t>> mStreamMmap;
+     std::unique_ptr<CommandMQ> mCommandMQ;
+diff --git a/camera/device/1.0/default/CameraDevice.cpp b/camera/device/1.0/default/CameraDevice.cpp
+index cbea3f0599..a96b4f8e7d 100644
+--- a/camera/device/1.0/default/CameraDevice.cpp
++++ b/camera/device/1.0/default/CameraDevice.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #define LOG_TAG "CamDev@1.0-impl"
++#include <cutils/properties.h>
+ #include <hardware/camera.h>
+ #include <hardware/gralloc1.h>
+ #include <hidlmemory/mapping.h>
+@@ -35,6 +36,26 @@ using ::android::hardware::graphics::common::V1_0::BufferUsage;
+ using ::android::hardware::graphics::common::V1_0::PixelFormat;
+ 
+ HandleImporter CameraDevice::sHandleImporter;
++std::atomic<CameraDevice*> CameraDevice::sGetMemoryUser{nullptr};
++
++static bool replaceParameter(
++        std::string* parameters, const char* key,
++        const char* expected, const char* replacement) {
++    const std::string token = std::string(key) + "=" + expected;
++    size_t position = parameters->find(token);
++
++    while (position != std::string::npos) {
++        const size_t end = position + token.size();
++        if ((position == 0 || (*parameters)[position - 1] == ';') &&
++                (end == parameters->size() || (*parameters)[end] == ';')) {
++            parameters->replace(position, token.size(),
++                    std::string(key) + "=" + replacement);
++            return true;
++        }
++        position = parameters->find(token, position + 1);
++    }
++    return false;
++}
+ 
+ Status CameraDevice::getHidlStatus(const int& status) {
+     switch (status) {
+@@ -144,6 +165,11 @@ void CameraDevice::CameraPreviewWindow::cleanUpCirculatingBuffers() {
+     mBufferIdMap.clear();
+ }
+ 
++status_t CameraDevice::getStatusT(const Return<Status>& result) {
++    if (result.isOk()) return getStatusT(static_cast<Status>(result));
++    return result.isDeadObject() ? DEAD_OBJECT : FAILED_TRANSACTION;
++}
++
+ int CameraDevice::sDequeueBuffer(struct preview_stream_ops* w,
+                                    buffer_handle_t** buffer, int *stride) {
+     CameraPreviewWindow* object = static_cast<CameraPreviewWindow*>(w);
+@@ -157,8 +183,8 @@ int CameraDevice::sDequeueBuffer(struct preview_stream_ops* w,
+         return BAD_VALUE;
+     }
+ 
+-    Status s;
+-    object->mPreviewCallback->dequeueBuffer(
++    Status s = Status::INTERNAL_ERROR;
++    auto result = object->mPreviewCallback->dequeueBuffer(
+         [&](auto status, uint64_t bufferId, const auto& buf, uint32_t strd) {
+             s = status;
+             if (s == Status::OK) {
+@@ -179,7 +205,7 @@ int CameraDevice::sDequeueBuffer(struct preview_stream_ops* w,
+                 *stride = strd;
+             }
+         });
+-    return getStatusT(s);
++    return result.isOk() ? getStatusT(s) : DEAD_OBJECT;
+ }
+ 
+ int CameraDevice::sLockBuffer(struct preview_stream_ops*, buffer_handle_t*) {
+@@ -202,7 +228,13 @@ int CameraDevice::sCancelBuffer(struct preview_stream_ops* w, buffer_handle_t* b
+         ALOGE("%s: camera HAL calling preview ops while there is no preview window!", __FUNCTION__);
+         return INVALID_OPERATION;
+     }
+-    uint64_t bufferId = object->mBufferIdMap.at(buffer);
++    uint64_t bufferId;
++    {
++        Mutex::Autolock lock(object->mLock);
++        auto entry = object->mBufferIdMap.find(buffer);
++        if (entry == object->mBufferIdMap.end()) return BAD_VALUE;
++        bufferId = entry->second;
++    }
+     return getStatusT(object->mPreviewCallback->cancelBuffer(bufferId));
+ }
+ 
+@@ -285,15 +317,15 @@ int CameraDevice::sGetMinUndequeuedBufferCount(
+         return BAD_VALUE;
+     }
+ 
+-    Status s;
+-    object->mPreviewCallback->getMinUndequeuedBufferCount(
++    Status s = Status::INTERNAL_ERROR;
++    auto result = object->mPreviewCallback->getMinUndequeuedBufferCount(
+         [&](auto status, uint32_t cnt) {
+             s = status;
+             if (s == Status::OK) {
+                 *count = cnt;
+             }
+         });
+-    return getStatusT(s);
++    return result.isOk() ? getStatusT(s) : DEAD_OBJECT;
+ }
+ 
+ CameraDevice::CameraHeapMemory::CameraHeapMemory(
+@@ -361,7 +393,11 @@ CameraDevice::CameraHeapMemory::~CameraHeapMemory() {
+ // shared memory methods
+ camera_memory_t* CameraDevice::sGetMemory(int fd, size_t buf_size, uint_t num_bufs, void *user) {
+     ALOGV("%s", __FUNCTION__);
+-    CameraDevice* object = static_cast<CameraDevice*>(user);
++    CameraDevice* object = user == nullptr ? sGetMemoryUser.load() : static_cast<CameraDevice*>(user);
++    if (object == nullptr) {
++        ALOGE("%s: camera HAL supplied no callback context", __FUNCTION__);
++        return nullptr;
++    }
+     if (object->mDeviceCallback == nullptr) {
+         ALOGE("%s: camera HAL request memory while camera is not opened!", __FUNCTION__);
+         return nullptr;
+@@ -693,6 +729,12 @@ Return<Status> CameraDevice::open(const sp<ICameraDeviceCallback>& callback) {
+         return getHidlStatus(res);
+     }
+ 
++    CameraDevice* activeCamera = nullptr;
++    if (!sGetMemoryUser.compare_exchange_strong(activeCamera, this)) {
++        ALOGE("Camera %s cannot open while another legacy camera is active", mCameraId.c_str());
++        return Status::CAMERA_IN_USE;
++    }
++
+     int rc = OK;
+     if (mModule->getModuleApiVersion() >= CAMERA_MODULE_API_VERSION_2_3 &&
+         info.device_version > CAMERA_DEVICE_API_VERSION_1_0) {
+@@ -704,6 +746,8 @@ Return<Status> CameraDevice::open(const sp<ICameraDeviceCallback>& callback) {
+         rc = mModule->open(mCameraId.c_str(), (hw_device_t **)&mDevice);
+     }
+     if (rc != OK) {
++        activeCamera = this;
++        sGetMemoryUser.compare_exchange_strong(activeCamera, nullptr);
+         mDevice = nullptr;
+         ALOGE("Could not open camera %s: %d", mCameraId.c_str(), rc);
+         return getHidlStatus(rc);
+@@ -828,10 +872,14 @@ Return<Status> CameraDevice::storeMetaDataInBuffers(bool enable) {
+         ALOGE("%s called while camera is not opened", __FUNCTION__);
+         return Status::OPERATION_NOT_SUPPORTED;
+     }
++    if (enable && property_get_bool("vendor.camera.suez.raw_video", false)) {
++        ALOGI("Using raw video buffers for Suez recording");
++        return Status::OPERATION_NOT_SUPPORTED;
++    }
+     if (mDevice->ops->store_meta_data_in_buffers) {
+         status_t s = mDevice->ops->store_meta_data_in_buffers(mDevice, enable);
+-        if (s == OK && enable) {
+-            mMetadataMode = true;
++        if (s == OK) {
++            mMetadataMode = enable;
+         }
+         return getHidlStatus(s);
+     }
+@@ -1008,7 +1056,15 @@ Return<Status> CameraDevice::setParameters(const hidl_string& params) {
+         return Status::OPERATION_NOT_SUPPORTED;
+     }
+     if (mDevice->ops->set_parameters) {
+-        return getHidlStatus(mDevice->ops->set_parameters(mDevice, params.c_str()));
++        std::string adjusted(params.c_str());
++        // Fixed 30 fps underexposes both suez sensors.
++        const bool variablePreviewRate = replaceParameter(
++                &adjusted, "preview-fps-range", "30000,30000", "10000,30000");
++        if (variablePreviewRate && mCameraIdInt == 1) {
++            replaceParameter(&adjusted, "exposure-compensation", "0", "1");
++        }
++        return getHidlStatus(mDevice->ops->set_parameters(
++                mDevice, adjusted.c_str()));
+     }
+     return Status::ILLEGAL_ARGUMENT;
+ }
+@@ -1063,6 +1119,8 @@ void CameraDevice::closeLocked() {
+         }
+         mDevice = nullptr;
+     }
++    CameraDevice* activeCamera = this;
++    sGetMemoryUser.compare_exchange_strong(activeCamera, nullptr);
+ }
+ 
+ }  // namespace implementation
+diff --git a/camera/device/1.0/default/CameraDevice_1_0.h b/camera/device/1.0/default/CameraDevice_1_0.h
+index 2b35a730db..9223814ab2 100644
+--- a/camera/device/1.0/default/CameraDevice_1_0.h
++++ b/camera/device/1.0/default/CameraDevice_1_0.h
+@@ -17,6 +17,7 @@
+ #ifndef ANDROID_HARDWARE_CAMERA_DEVICE_V1_0_CAMERADEVICE_H
+ #define ANDROID_HARDWARE_CAMERA_DEVICE_V1_0_CAMERADEVICE_H
+ 
++#include <atomic>
+ #include <unordered_map>
+ #include "utils/Mutex.h"
+ #include "utils/SortedVector.h"
+@@ -166,6 +167,7 @@ private:
+     bool  mDisconnected;
+ 
+     static HandleImporter sHandleImporter;
++    static std::atomic<CameraDevice*> sGetMemoryUser;
+ 
+     const SortedVector<std::pair<std::string, std::string>>& mCameraDeviceNames;
+ 
+@@ -231,6 +233,7 @@ private:
+     // convert conventional HAL status to HIDL Status
+     static Status getHidlStatus(const int&);
+     static status_t getStatusT(const Status& s);
++    static status_t getStatusT(const Return<Status>& result);
+ 
+     Status initStatus() const;
+     void closeLocked();
+diff --git a/camera/provider/2.4/default/Android.bp b/camera/provider/2.4/default/Android.bp
+index a2566f17e2..578dc43660 100644
+--- a/camera/provider/2.4/default/Android.bp
++++ b/camera/provider/2.4/default/Android.bp
+@@ -174,6 +174,19 @@ cc_binary {
+     init_rc: ["android.hardware.camera.provider@2.4-service.rc"],
+ }
+ 
++cc_binary {
++    name: "android.hardware.camera.provider@2.4-service.suez",
++    stem: "android.hardware.camera.provider@2.4-service",
++    overrides: ["android.hardware.camera.provider@2.4-service"],
++    defaults: ["camera_service_defaults"],
++    compile_multilib: "32",
++    init_rc: ["android.hardware.camera.provider@2.4-service.rc"],
++    srcs: ["SuezThreadCompat.cpp"],
++    cflags: ["-DSUEZ_CAMERA_PROVIDER"],
++    shared_libs: ["libcutils", "libdl"],
++    ldflags: ["-Wl,--export-dynamic-symbol=_ZN7android6Thread3runEPKcij"],
++}
++
+ cc_binary {
+     name: "android.hardware.camera.provider@2.4-service_64",
+     defaults: ["camera_service_defaults"],
+diff --git a/camera/provider/2.4/default/SuezThreadCompat.cpp b/camera/provider/2.4/default/SuezThreadCompat.cpp
+new file mode 100644
+index 0000000000..16c6c83c02
+--- /dev/null
++++ b/camera/provider/2.4/default/SuezThreadCompat.cpp
+@@ -0,0 +1,19 @@
++#include <dlfcn.h>
++#include <log/log.h>
++#include <utils/Thread.h>
++
++// The Fire OS camera blobs pass null names to the Android 5.1 Thread::run
++// API. Export the ARM32 entry point from the provider so the blobs' references
++// use this wrapper. Resolve the original through libutils to avoid recursion.
++extern "C" __attribute__((visibility("default"))) android::status_t suezThreadRun(
++        android::Thread* thread, const char* name, int32_t priority, size_t stack)
++        __asm__("_ZN7android6Thread3runEPKcij");
++
++android::status_t suezThreadRun(android::Thread* thread, const char* name, int32_t priority,
++                                size_t stack) {
++    using ThreadRun = android::status_t (*)(android::Thread*, const char*, int32_t, size_t);
++    static const auto run =
++            reinterpret_cast<ThreadRun>(dlsym(RTLD_NEXT, "_ZN7android6Thread3runEPKcij"));
++    LOG_ALWAYS_FATAL_IF(run == nullptr, "Cannot resolve libutils Thread::run: %s", dlerror());
++    return run(thread, name == nullptr ? "MtkCamera" : name, priority, stack);
++}
+diff --git a/camera/provider/2.4/default/service.cpp b/camera/provider/2.4/default/service.cpp
+index 4475f7d981..91dec2cbc9 100644
+--- a/camera/provider/2.4/default/service.cpp
++++ b/camera/provider/2.4/default/service.cpp
+@@ -21,7 +21,11 @@
+ #endif
+ 
+ #include <android/hardware/camera/provider/2.4/ICameraProvider.h>
++#include <android/log.h>
+ #include <binder/ProcessState.h>
++#ifdef SUEZ_CAMERA_PROVIDER
++#include <cutils/properties.h>
++#endif
+ #include <hidl/LegacySupport.h>
+ 
+ using android::status_t;
+@@ -37,6 +41,12 @@ const bool kLazyService = false;
+ 
+ int main()
+ {
++#ifdef SUEZ_CAMERA_PROVIDER
++    // Sample once at provider startup so preview frames add no property reads.
++    if (!property_get_bool("debug.suez.camera.verbose", false)) {
++        __android_log_set_minimum_priority(ANDROID_LOG_ERROR);
++    }
++#endif
+     ALOGI("CameraProvider@2.4 legacy service is starting.");
+     // The camera HAL may communicate to other vendor components via
+     // /dev/vndbinder

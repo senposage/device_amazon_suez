@@ -1,0 +1,47 @@
+diff --git a/services/audioflinger/Threads.cpp b/services/audioflinger/Threads.cpp
+index f9a1d9cdcd..fe24b1bf6c 100644
+--- a/services/audioflinger/Threads.cpp
++++ b/services/audioflinger/Threads.cpp
+@@ -8578,16 +8578,29 @@ status_t AudioFlinger::RecordThread::createAudioPatch_l(const struct audio_patch
+         }
+     }
+ 
+-    if (mInput->audioHwDev->supportsAudioPatches()) {
++    bool useLegacyRouting = !mInput->audioHwDev->supportsAudioPatches();
++    bool omitInputAddress = false;
++    if (!useLegacyRouting) {
+         sp<DeviceHalInterface> hwDevice = mInput->audioHwDev->hwDevice();
+         status = hwDevice->createAudioPatch(patch->num_sources,
+                                             patch->sources,
+                                             patch->num_sinks,
+                                             patch->sinks,
+                                             handle);
+-    } else {
++        if (status == INVALID_OPERATION &&
++                strcmp(mInput->audioHwDev->moduleName(), AUDIO_HARDWARE_MODULE_ID_PRIMARY) == 0) {
++            // Suez's primary HAL advertises patches but rejects the capture patch.
++            char device[PROPERTY_VALUE_MAX];
++            property_get("ro.product.device", device, "");
++            useLegacyRouting = strcmp(device, "suez") == 0;
++            // The legacy MTK HAL rejects the built-in mic's "bottom" address token.
++            omitInputAddress = useLegacyRouting &&
++                    patch->sources[0].ext.device.type == AUDIO_DEVICE_IN_BUILTIN_MIC;
++        }
++    }
++    if (useLegacyRouting) {
+         char *address;
+-        if (strcmp(patch->sources[0].ext.device.address, "") != 0) {
++        if (!omitInputAddress && patch->sources[0].ext.device.address[0] != '\0') {
+             address = audio_device_address_to_parameter(
+                                                 patch->sources[0].ext.device.type,
+                                                 patch->sources[0].ext.device.address);
+@@ -8628,7 +8641,8 @@ status_t AudioFlinger::RecordThread::releaseAudioPatch_l(const audio_patch_handl
+     mPatch = audio_patch{};
+     mInDeviceTypeAddr.reset();
+ 
+-    if (mInput->audioHwDev->supportsAudioPatches()) {
++    // A route created through setParameters has no HAL patch handle.
++    if (handle != AUDIO_PATCH_HANDLE_NONE && mInput->audioHwDev->supportsAudioPatches()) {
+         sp<DeviceHalInterface> hwDevice = mInput->audioHwDev->hwDevice();
+         status = hwDevice->releaseAudioPatch(handle);
+     } else {

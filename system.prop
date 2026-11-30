@@ -5,6 +5,7 @@ debug.hwui.use_partial_updates=false
 debug.sf.disable_backpressure=1
 debug.sf.latch_unsignaled=1
 debug.sf.treble_testing_override=true
+log.tag.IMGSRV=E
 persist.mtk.wcn.combo.chipid=-1
 persist.sys.display.clearMotion=1
 qemu.hw.mainkeys=0

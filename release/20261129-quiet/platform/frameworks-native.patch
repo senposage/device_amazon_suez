@@ -1,0 +1,92 @@
+diff --git a/libs/ui/GraphicBufferMapper.cpp b/libs/ui/GraphicBufferMapper.cpp
+index d20bd7a89..4ad0755b9 100644
+--- a/libs/ui/GraphicBufferMapper.cpp
++++ b/libs/ui/GraphicBufferMapper.cpp
+@@ -21,6 +21,7 @@
+ #include <ui/GraphicBufferMapper.h>
+ 
+ #include <grallocusage/GrallocUsageConversion.h>
++#include <mutex>
+ 
+ // We would eliminate the non-conforming zero-length array, but we can't since
+ // this is effectively included from the Linux kernel
+@@ -43,6 +44,12 @@
+ namespace android {
+ // ---------------------------------------------------------------------------
+ 
++namespace {
++// Keep buffer validation and release serialized with imports for legacy
++// gralloc. Validation failure calls freeBuffer() while this lock is held.
++std::recursive_mutex gBufferRegistrationMutex;
++} // namespace
++
+ ANDROID_SINGLETON_STATIC_INSTANCE( GraphicBufferMapper )
+ 
+ void GraphicBufferMapper::preloadHal() {
+@@ -89,6 +96,9 @@ status_t GraphicBufferMapper::importBuffer(buffer_handle_t rawHandle,
+ {
+     ATRACE_CALL();
+ 
++    std::unique_lock<std::recursive_mutex> lock(gBufferRegistrationMutex, std::defer_lock);
++    if (mMapperVersion == Version::GRALLOC_2) lock.lock();
++
+     buffer_handle_t bufferHandle;
+     status_t error = mMapper->importBuffer(hardware::hidl_handle(rawHandle), &bufferHandle);
+     if (error != NO_ERROR) {
+@@ -119,6 +129,9 @@ status_t GraphicBufferMapper::freeBuffer(buffer_handle_t handle)
+ {
+     ATRACE_CALL();
+ 
++    std::unique_lock<std::recursive_mutex> lock(gBufferRegistrationMutex, std::defer_lock);
++    if (mMapperVersion == Version::GRALLOC_2) lock.lock();
++
+     mMapper->freeBuffer(handle);
+ 
+     return NO_ERROR;
+diff --git a/services/sensorservice/SensorService.cpp b/services/sensorservice/SensorService.cpp
+index 3ca34bba1..a6d217810 100644
+--- a/services/sensorservice/SensorService.cpp
++++ b/services/sensorservice/SensorService.cpp
+@@ -51,6 +51,7 @@
+ #include "SensorRegistrationInfo.h"
+ 
+ #include <ctime>
++#include <errno.h>
+ #include <inttypes.h>
+ #include <math.h>
+ #include <sched.h>
+@@ -854,17 +855,30 @@ bool SensorService::threadLoop() {
+     SensorDevice& device(SensorDevice::getInstance());
+ 
+     const int halVersion = device.getHalDeviceVersion();
++    char product[PROPERTY_VALUE_MAX];
++    property_get("ro.product.device", product, "");
++    const bool suez = strcmp(product, "suez") == 0;
++    bool retriedLegacyPoll = false;
+     do {
+         ssize_t count = device.poll(mSensorEventBuffer, numEventMax);
+         if (count < 0) {
+-            if(count == DEAD_OBJECT && device.isReconnecting()) {
++            if (count == DEAD_OBJECT && device.isReconnecting()) {
+                 device.reconnect();
+                 continue;
+-            } else {
+-                ALOGE("sensor poll failed (%s)", strerror(-count));
+-                break;
+             }
++            if (count == -EINTR) continue;
++            if (suez && count == -ENOSYS) {
++                // The legacy MTK HAL can report INVALID_OPERATION after an
++                // interrupted poll. Back off while waiting for it to recover.
++                if (!retriedLegacyPoll) ALOGW("Suez sensor poll returned ENOSYS; retrying");
++                retriedLegacyPoll = true;
++                usleep(100000);
++                continue;
++            }
++            ALOGE("sensor poll failed (%s)", strerror(-count));
++            break;
+         }
++        retriedLegacyPoll = false;
+ 
+         // Reset sensors_event_t.flags to zero for all events in the buffer.
+         for (int i = 0; i < count; i++) {

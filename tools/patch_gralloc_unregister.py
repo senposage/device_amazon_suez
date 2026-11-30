@@ -4,6 +4,8 @@ import argparse
 import hashlib
 from pathlib import Path
 
+from patch_gralloc_pipe_eof import PATCHES
+
 
 STOCK = "ce1b94cb5d96df61483e3a5fcf46cf9ced51d9a7513853722c83b74f448c6323"
 PATCHED = "4d9153d8d1818731b82fb7773bede193ad5fc41041b7b39e0caeacc048efe678"
@@ -16,7 +18,7 @@ def main():
     args = parser.parse_args()
     data = bytearray(args.blob.read_bytes())
     current = hashlib.sha256(data).hexdigest()
-    if current == PATCHED:
+    if current in (PATCHED, PATCHES["lib"].patched_sha256):
         return
     if current != STOCK:
         raise SystemExit(f"{args.blob}: unexpected SHA-256 {current}")

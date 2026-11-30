@@ -1004,12 +1004,17 @@ service thermal_manager /vendor/bin/thermal_manager
     user root
     oneshot
 
-# IMG GPU init
-service pvrsrvctl /vendor/bin/pvrsrvctl --no-module  --start
-	class core
-	user root
-	group root
-	oneshot
+# Finish PowerVR setup before init.rc starts the HAL and core classes.
+on early-boot
+    exec_start pvrsrvctl
+
+service pvrsrvctl /vendor/bin/pvrsrvctl --no-module --start
+    class core
+    user root
+    group root
+    disabled
+    oneshot
+    timeout_period 10
  
 # GuiExt Server init
 # Diagnostic: disabled. guiext-server fails to link against the LOS18.1

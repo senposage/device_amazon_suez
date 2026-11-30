@@ -1,0 +1,10 @@
+# project	base_commit	patch
+build/soong	91bbda1f3319dc1c61fea4f4715f4217d5537841	build-soong.patch
+frameworks/av	7db8eb3de32436269109f8168d24f19d90cb24ce	frameworks-av.patch
+frameworks/native	103c04dc9ff92585765f9076959be684351064c3	frameworks-native.patch
+hardware/interfaces	203e87a39c04f30bc1f09f6c2306b701d6b97fe0	hardware-interfaces.patch
+packages/apps/Gallery2	cd08e441ab84d50283e83c62628f4f376063b853	packages-apps-Gallery2.patch
+packages/modules/NetworkStack	88d4fd9cd4e49102d92cd7e6d8e270284e00e76e	packages-modules-NetworkStack.patch
+system/keymaster	c6aaab44fee6db7c3a8bf1d473510f562aae29dd	system-keymaster.patch
+system/libhidl	989f1ade9f402060c5b03aaa9cf03c36992f8ba8	system-libhidl.patch
+vendor/lineage	9acedc7d0e3866d90911a0112074fc312ca11ed5	vendor-lineage.patch

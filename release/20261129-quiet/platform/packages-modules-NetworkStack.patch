@@ -1,0 +1,284 @@
+diff --git a/src/com/android/networkstack/netlink/TcpInfo.java b/src/com/android/networkstack/netlink/TcpInfo.java
+index 31a408f..f244eec 100644
+--- a/src/com/android/networkstack/netlink/TcpInfo.java
++++ b/src/com/android/networkstack/netlink/TcpInfo.java
+@@ -97,6 +97,8 @@ public class TcpInfo {
+     static final int SEGS_IN_OFFSET = getFieldOffset(Field.SEGS_IN);
+     @VisibleForTesting
+     static final int SEGS_OUT_OFFSET = getFieldOffset(Field.SEGS_OUT);
++    static final int MIN_LENGTH = SEGS_IN_OFFSET + Field.SEGS_IN.size;
++
+     final int mSegsIn;
+     final int mSegsOut;
+     final int mLost;
+@@ -114,7 +116,7 @@ public class TcpInfo {
+     private TcpInfo(@NonNull ByteBuffer bytes, int infolen) {
+         // SEGS_IN is the last required field in the buffer, so if the buffer is long enough for
+         // SEGS_IN it's long enough for everything
+-        if (SEGS_IN_OFFSET + Field.SEGS_IN.size > infolen) {
++        if (infolen < MIN_LENGTH) {
+             throw new IllegalArgumentException("Length " + infolen + " is less than required.");
+         }
+         final int start = bytes.position();
+diff --git a/src/com/android/networkstack/netlink/TcpSocketTracker.java b/src/com/android/networkstack/netlink/TcpSocketTracker.java
+index ef33f13..7437b91 100644
+--- a/src/com/android/networkstack/netlink/TcpSocketTracker.java
++++ b/src/com/android/networkstack/netlink/TcpSocketTracker.java
+@@ -44,7 +44,6 @@ import android.net.MarkMaskParcel;
+ import android.net.Network;
+ import android.net.netlink.NetlinkConstants;
+ import android.net.netlink.NetlinkSocket;
+-import android.net.netlink.StructInetDiagMsg;
+ import android.net.netlink.StructNlMsgHdr;
+ import android.net.util.NetworkStackUtils;
+ import android.net.util.SocketUtils;
+@@ -75,7 +74,6 @@ import java.net.SocketException;
+ import java.nio.BufferUnderflowException;
+ import java.nio.ByteBuffer;
+ import java.util.ArrayList;
+-import java.util.Base64;
+ import java.util.List;
+ 
+ /**
+@@ -214,6 +212,7 @@ public class TcpSocketTracker {
+                 final ByteBuffer bytes = mDependencies.recvMessage(fd);
+                 try {
+                     while (enoughBytesRemainForValidNlMsg(bytes)) {
++                        final int messageStart = bytes.position();
+                         final StructNlMsgHdr nlmsghdr = StructNlMsgHdr.parse(bytes);
+                         if (nlmsghdr == null) {
+                             Log.e(TAG, "Badly formatted data.");
+@@ -231,28 +230,29 @@ public class TcpSocketTracker {
+                             break;
+                         }
+ 
+-                        if (isValidInetDiagMsgSize(nlmsgLen)) {
+-                            // Get the socket cookie value. Composed by two Integers value.
+-                            // Corresponds to inet_diag_sockid in
+-                            // &lt;linux_src&gt;/include/uapi/linux/inet_diag.h
+-                            bytes.position(bytes.position() + IDIAG_COOKIE_OFFSET);
+-                            // It's stored in native with 2 int. Parse it as long for convenience.
+-                            final long cookie = bytes.getLong();
+-                            // Skip the rest part of StructInetDiagMsg.
+-                            bytes.position(bytes.position()
+-                                    + StructInetDiagMsg.STRUCT_SIZE - IDIAG_COOKIE_OFFSET
+-                                    - Long.BYTES);
+-                            final SocketInfo info = parseSockInfo(bytes, family, nlmsgLen, time);
+-                            // Update TcpStats based on previous and current socket info.
+-                            stat.accumulate(
+-                                    calculateLatestPacketsStat(info, mSocketInfos.get(cookie)));
+-                            mSocketInfos.put(cookie, info);
++                        if (nlmsgLen < SOCKDIAG_MSG_HEADER_SIZE
++                                || nlmsgLen > bytes.limit() - messageStart) {
++                            Log.w(TAG, "Invalid socket diagnostic message length " + nlmsgLen);
++                            break;
+                         }
++
++                        // Read the two native integers of the inet_diag_sockid cookie as a long.
++                        bytes.position(bytes.position() + IDIAG_COOKIE_OFFSET);
++                        final long cookie = bytes.getLong();
++                        bytes.position(messageStart + SOCKDIAG_MSG_HEADER_SIZE);
++
++                        final SocketInfo info = parseSockInfo(bytes, family, nlmsgLen, time);
++                        stat.accumulate(
++                                calculateLatestPacketsStat(info, mSocketInfos.get(cookie)));
++                        mSocketInfos.put(cookie, info);
++
++                        final int alignedLength = NetlinkConstants.alignedLengthOf(nlmsgLen);
++                        bytes.position(messageStart
++                                + Math.min(bytes.limit() - messageStart, alignedLength));
+                     }
+                 } catch (IllegalArgumentException | BufferUnderflowException e) {
+-                    Log.wtf(TAG, "Unexpected socket info parsing, family " + family
+-                            + " buffer:" + bytes + " "
+-                            + Base64.getEncoder().encodeToString(bytes.array()), e);
++                    Log.w(TAG, "Invalid socket diagnostics for family " + family + " at byte "
++                            + bytes.position() + " of " + bytes.limit());
+                 }
+             }
+             // Calculate mLatestReceiveCount, mSentSinceLastRecv and mLatestPacketFailPercentage.
+@@ -293,25 +293,35 @@ public class TcpSocketTracker {
+     @NonNull
+     SocketInfo parseSockInfo(@NonNull final ByteBuffer bytes, final int family,
+             final int nlmsgLen, final long time) {
+-        final int remainingDataSize = bytes.position() + nlmsgLen - SOCKDIAG_MSG_HEADER_SIZE;
++        final int attributesSize = nlmsgLen - SOCKDIAG_MSG_HEADER_SIZE;
++        if (nlmsgLen < SOCKDIAG_MSG_HEADER_SIZE || attributesSize > bytes.remaining()) {
++            throw new IllegalArgumentException("Invalid socket diagnostic message length");
++        }
++        final int messageEnd = bytes.position() + attributesSize;
+         TcpInfo tcpInfo = null;
+         int mark = SocketInfo.INIT_MARK_VALUE;
+-        // Get a tcp_info.
+-        while (bytes.position() < remainingDataSize) {
+-            final RoutingAttribute rtattr =
+-                    new RoutingAttribute(bytes.getShort(), bytes.getShort());
+-            final short dataLen = rtattr.getDataLength();
+-            if (rtattr.rtaType == RoutingAttribute.INET_DIAG_INFO) {
+-                tcpInfo = TcpInfo.parse(bytes, dataLen);
+-            } else if (rtattr.rtaType == RoutingAttribute.INET_DIAG_MARK) {
++        while (messageEnd - bytes.position() >= RoutingAttribute.HEADER_LENGTH) {
++            final int attributeStart = bytes.position();
++            final int length = Short.toUnsignedInt(bytes.getShort());
++            final int type = Short.toUnsignedInt(bytes.getShort());
++            if (length < RoutingAttribute.HEADER_LENGTH || length > messageEnd - attributeStart) {
++                Log.w(TAG, "Invalid socket diagnostic attribute length " + length);
++                tcpInfo = null;
++                break;
++            }
++
++            final int dataLength = length - RoutingAttribute.HEADER_LENGTH;
++            // Older kernels omit the segment counters needed for TCP stall detection.
++            if (type == RoutingAttribute.INET_DIAG_INFO && dataLength >= TcpInfo.MIN_LENGTH) {
++                tcpInfo = TcpInfo.parse(bytes, dataLength);
++            } else if (type == RoutingAttribute.INET_DIAG_MARK && dataLength >= Integer.BYTES) {
+                 mark = bytes.getInt();
+-            } else {
+-                // Data provided by kernel will include both valid data and padding data. The data
+-                // len provided from kernel indicates the valid data size. Readers must deduce the
+-                // alignment by themselves.
+-                skipRemainingAttributesBytesAligned(bytes, dataLen);
+             }
++            // Netlink aligns each attribute to four bytes, including unknown attributes.
++            bytes.position(Math.min(messageEnd,
++                    attributeStart + NetlinkConstants.alignedLengthOf(length)));
+         }
++        bytes.position(messageEnd);
+         final SocketInfo info = new SocketInfo(tcpInfo, family, mark, time);
+         log("parseSockInfo, " + info);
+         return info;
+@@ -390,10 +400,6 @@ public class TcpSocketTracker {
+         return bytes.remaining() >= StructNlMsgHdr.STRUCT_SIZE;
+     }
+ 
+-    private static boolean isValidInetDiagMsgSize(final int nlMsgLen) {
+-        return nlMsgLen >= SOCKDIAG_MSG_HEADER_SIZE;
+-    }
+-
+     private int getMinPacketsThreshold() {
+         return mMinPacketsThreshold;
+     }
+@@ -402,31 +408,6 @@ public class TcpSocketTracker {
+         return mTcpPacketsFailRateThreshold;
+     }
+ 
+-    /**
+-     * Method to skip the remaining attributes bytes.
+-     * Corresponds to NLMSG_NEXT in bionic/libc/kernel/uapi/linux/netlink.h.
+-     *
+-     * @param buffer the target ByteBuffer
+-     * @param len the remaining length to skip.
+-     */
+-    private void skipRemainingAttributesBytesAligned(@NonNull final ByteBuffer buffer,
+-            final short len) {
+-        // Data in {@Code RoutingAttribute} is followed after header with size {@Code NLA_ALIGNTO}
+-        // bytes long for each block. Next attribute will start after the padding bytes if any.
+-        // If all remaining bytes after header are valid in a data block, next attr will just start
+-        // after valid bytes.
+-        //
+-        // E.g. With NLA_ALIGNTO(4), an attr struct with length 5 means 1 byte valid data remains
+-        // after header and 3(4-1) padding bytes. Next attr with length 8 will start after the
+-        // padding bytes and contain 4(8-4) valid bytes of data. The next attr start after the
+-        // valid bytes, like:
+-        //
+-        // [HEADER(L=5)][   4-Bytes DATA      ][ HEADER(L=8) ][4 bytes DATA][Next attr]
+-        // [ 5 valid bytes ][3 padding bytes  ][      8 valid bytes        ]   ...
+-        final int cur = buffer.position();
+-        buffer.position(cur + NetlinkConstants.alignedLengthOf(len));
+-    }
+-
+     private void log(final String str) {
+         if (DBG) Log.d(TAG, str);
+     }
+@@ -440,22 +421,11 @@ public class TcpSocketTracker {
+      *    // Data follows
+      * };
+      */
+-    class RoutingAttribute {
+-        public static final int HEADER_LENGTH = 4;
++    private static final class RoutingAttribute {
++        static final int HEADER_LENGTH = 4;
+         // Corresponds to enum definition in bionic/libc/kernel/uapi/linux/inet_diag.h
+-        public static final int INET_DIAG_INFO = 2;
+-        public static final int INET_DIAG_MARK = 15;
+-
+-        public final short rtaLen;  // The whole valid size of the struct.
+-        public final short rtaType;
+-
+-        RoutingAttribute(final short len, final short type) {
+-            rtaLen = len;
+-            rtaType = type;
+-        }
+-        public short getDataLength() {
+-            return (short) (rtaLen - HEADER_LENGTH);
+-        }
++        static final int INET_DIAG_INFO = 2;
++        static final int INET_DIAG_MARK = 15;
+     }
+ 
+     /**
+diff --git a/tests/unit/src/com/android/networkstack/netlink/TcpSocketTrackerTest.java b/tests/unit/src/com/android/networkstack/netlink/TcpSocketTrackerTest.java
+index a884f7e..b21c8b2 100644
+--- a/tests/unit/src/com/android/networkstack/netlink/TcpSocketTrackerTest.java
++++ b/tests/unit/src/com/android/networkstack/netlink/TcpSocketTrackerTest.java
+@@ -29,6 +29,7 @@ import static com.android.dx.mockito.inline.extended.ExtendedMockito.mockitoSess
+ 
+ import static junit.framework.Assert.assertEquals;
+ import static junit.framework.Assert.assertFalse;
++import static junit.framework.Assert.assertNull;
+ import static junit.framework.Assert.assertTrue;
+ 
+ import static org.junit.Assume.assumeTrue;
+@@ -273,6 +274,52 @@ public class TcpSocketTrackerTest {
+         assertEquals(parsed.ipFamily, AF_INET);
+     }
+ 
++    @Test
++    public void testParseSockInfoWithLegacyTcpInfo() {
++        final int legacyTcpInfoLength = 120;
++        final int mark = 789125;
++        final int messageLength = SOCKDIAG_MSG_HEADER_SIZE + 4 + legacyTcpInfoLength + 8;
++        final ByteBuffer buffer = ByteBuffer.allocate(messageLength + 4)
++                .order(ByteOrder.LITTLE_ENDIAN);
++        buffer.position(SOCKDIAG_MSG_HEADER_SIZE);
++        buffer.putShort((short) (4 + legacyTcpInfoLength)).putShort((short) 2 /* INET_DIAG_INFO */);
++        buffer.position(buffer.position() + legacyTcpInfoLength);
++        buffer.putShort((short) 8).putShort((short) 15 /* INET_DIAG_MARK */).putInt(mark);
++        buffer.putInt(0x11223344);
++        buffer.flip();
++        buffer.position(SOCKDIAG_MSG_HEADER_SIZE);
++
++        final TcpSocketTracker tracker = new TcpSocketTracker(mDependencies, mNetwork);
++        final TcpSocketTracker.SocketInfo parsed = tracker.parseSockInfo(
++                buffer, AF_INET, messageLength, 100L);
++
++        assertNull(parsed.tcpInfo);
++        assertEquals(mark, parsed.fwmark);
++        assertEquals(messageLength, buffer.position());
++        assertEquals(0x11223344, buffer.getInt());
++    }
++
++    @Test
++    public void testParseSockInfoWithAttributeExtendingPastMessage() {
++        final int messageLength = SOCKDIAG_MSG_HEADER_SIZE + 4;
++        final ByteBuffer buffer = ByteBuffer.allocate(messageLength + 4)
++                .order(ByteOrder.LITTLE_ENDIAN);
++        buffer.position(SOCKDIAG_MSG_HEADER_SIZE);
++        buffer.putShort((short) 8).putShort((short) 15 /* INET_DIAG_MARK */);
++        buffer.putInt(0x11223344);
++        buffer.flip();
++        buffer.position(SOCKDIAG_MSG_HEADER_SIZE);
++
++        final TcpSocketTracker tracker = new TcpSocketTracker(mDependencies, mNetwork);
++        final TcpSocketTracker.SocketInfo parsed = tracker.parseSockInfo(
++                buffer, AF_INET, messageLength, 100L);
++
++        assertNull(parsed.tcpInfo);
++        assertEquals(TcpSocketTracker.SocketInfo.INIT_MARK_VALUE, parsed.fwmark);
++        assertEquals(messageLength, buffer.position());
++        assertEquals(0x11223344, buffer.getInt());
++    }
++
+     @Test
+     public void testEnoughBytesRemainForValidNlMsg() {
+         final ByteBuffer buffer = ByteBuffer.allocate(TEST_BUFFER_SIZE);

@@ -60,4 +60,7 @@ python3 "$MY_DIR"/tools/patch_camera_buffers.py \
 python3 "$MY_DIR"/tools/patch_gralloc_unregister.py \
     "$LINEAGE_ROOT"/vendor/amazon/suez/proprietary/vendor/lib/hw/gralloc.mt8173.img.so
 
+python3 "$MY_DIR"/tools/patch_gralloc_pipe_eof.py \
+    "$LINEAGE_ROOT"/vendor/amazon/suez/proprietary/vendor
+
 "$MY_DIR"/setup-makefiles.sh
