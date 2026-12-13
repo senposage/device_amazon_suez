@@ -48,10 +48,18 @@ that must be CPU-mapped. The kernel now restricts that heap to an explicit
 secure-only mask. Kernel #25 stopped the observed secure-heap mapping errors,
 and the full L1 video-only sample still reached end of stream.
 
-The Bitmovin demo selected an L3 session. Its software AAC path still reports
-a decrypt failure; diagnostic instrumentation found no calls to the L1
-MTKTEEClient decrypt shim in this path. Its non-secure AVC decoder reports
-minimum 3 and actual 6 output buffers. The Chrome surface requires four
-undequeued buffers, so ACodec tries 10, 9, 8 and 7, all rejected by the
-component. Do not misreport a higher buffer count or lower the decoder's
-minimum without verifying lifetime and progress. Both issues remain open.
+The Bitmovin demo selected an L3 session. Its early AAC request produced
+ERROR_DRM_NO_LICENSE before the session received its license; tracing showed
+the corresponding clear/encrypted blocks succeed after keys arrived. A native
+L3 video test also played the entire clip. Do not classify the initial
+no-license status by itself as a confirmed AAC decoder failure.
+
+Its non-secure AVC decoder reports minimum 3 and actual 6 output buffers.
+The Chrome surface requires four undequeued buffers, so ACodec tries 10, 9,
+8 and 7, all rejected by the component. Forcing an L1 stream also reaches
+the secure decoder but fails the same negotiation: the existing workaround
+advertises a minimum of five against the same six-buffer pool, while the
+Chrome surface reserves four. The native SurfaceView test uses a different
+reservation and completes. Fullscreen/overlay command-line tests did not
+resolve the Chrome path. Do not misreport counts or reduce the decoder's
+minimum without validating buffer lifetime and sustained playback.
