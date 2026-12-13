@@ -32,3 +32,5 @@ services, other formats, seek, simultaneous sessions, or a freshly flashed
 ROM work. Verify these separately. The kernel secure ION changes are required.
 The test used transient bind mounts, not a release ROM; later source edits
 and full-ROM boot remain to be validated.
+
+Build inputs and packaging follow release/20261129-quiet/BUILDING.md in the device tree. After syncing that release, check out the codex/suez-camera-mic-build branch of both senposage device_amazon_suez and kernel_amazon_suez, then re-extract vendor blobs and regenerate vendor makefiles from this device tree before building.
