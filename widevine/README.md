@@ -34,3 +34,24 @@ The test used transient bind mounts, not a release ROM; later source edits
 and full-ROM boot remain to be validated.
 
 Build inputs and packaging follow release/20261129-quiet/BUILDING.md in the device tree. After syncing that release, check out the codex/suez-camera-mic-build branch of both senposage device_amazon_suez and kernel_amazon_suez, then re-extract vendor blobs and regenerate vendor makefiles from this device tree before building.
+
+## 2026-12-13 browser and heap investigation
+
+On the flashed test ROM, Android did not advertise the secure AVC component
+in MediaCodecList even though creating it by name worked. Adding the separate
+secure-only codec entry made Chrome report support for hardware-secure AVC.
+The entry is part of the device tree; a test bind mount is not persistent.
+
+The ION allocator visits higher heap IDs first. The software Codec2 path uses
+an all-heaps mask, so the added secure heap could be selected for buffers
+that must be CPU-mapped. The kernel now restricts that heap to an explicit
+secure-only mask. Kernel #25 stopped the observed secure-heap mapping errors,
+and the full L1 video-only sample still reached end of stream.
+
+The Bitmovin demo selected an L3 session. Its software AAC path still reports
+a decrypt failure; diagnostic instrumentation found no calls to the L1
+MTKTEEClient decrypt shim in this path. Its non-secure AVC decoder reports
+minimum 3 and actual 6 output buffers. The Chrome surface requires four
+undequeued buffers, so ACodec tries 10, 9, 8 and 7, all rejected by the
+component. Do not misreport a higher buffer count or lower the decoder's
+minimum without verifying lifetime and progress. Both issues remain open.
