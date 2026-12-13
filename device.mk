@@ -239,3 +239,9 @@ $(call inherit-product-if-exists, $(VENDOR)/suez-vendor.mk)
 # gapps: Backgrounds (wallpaper collection, ~16MB) and Eleven (music
 # player, ~7MB, redundant with any gapps-provided music app).
 PRODUCT_PACKAGES := $(filter-out Backgrounds Eleven,$(PRODUCT_PACKAGES))
+
+# Suez secure AVC compatibility: keep the original decoder for all other codecs.
+PRODUCT_PACKAGES += libMtkOmxVdecEx libsuez_decoder_compat libsuez_drm_compat
+PRODUCT_COPY_FILES += \
+    $(DEVICE)/prebuilts/widevine/libsuez_vdec_original.so:$(TARGET_COPY_OUT_VENDOR)/lib/libsuez_vdec_original.so \
+    $(DEVICE)/prebuilts/widevine/libsuez_wv_karnak.so:$(TARGET_COPY_OUT_VENDOR)/lib/libsuez_wv_karnak.so

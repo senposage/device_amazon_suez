@@ -154,12 +154,10 @@ vendor/lib/lib_uree_mtk_video_secure_al.so
 vendor/lib64/lib_uree_mtk_video_secure_al.so
 
 # DRM
-# NOTE: android.hardware.drm@1.0-service.widevine (+ .rc), libwvhidl.so
-# (both arches), and the 64-bit libwvdrmengine.so were never actually
-# extracted into vendor/amazon/suez/proprietary. Without the HAL service
-# binary the rest of the Widevine stack can't run, so those entries were
-# dropped; Widevine DRM (protected video playback) will not work on this
-# build until a proper extraction is done.
+# Matched 32-bit Widevine HIDL service from Long's 20260810 Suez release.
+vendor/bin/hw/android.hardware.drm@1.1-service.widevine|9bdbd1588800e0582276f88690cadbc0c62e3419
+vendor/lib/libwvhidl.so|8b681aa76e33f24fa4b906b2afea4c6ab5af9d20
+vendor/lib/widevine_priv/libprotobuf-cpp-lite.so|33cc28750d0f8f7414db7ae20993c5b040cb3e3c
 vendor/lib/mediadrm/libwvdrmengine.so|5a328e3a228c7ba6da032af829e4775352c84545
 vendor/lib/liboemcrypto.so
 vendor/lib64/liboemcrypto.so
@@ -309,7 +307,6 @@ lib/libmtkjpeg.so:vendor/lib/libmtkjpeg.so
 lib/libMtkOmxAIVPlayer.so:vendor/lib/libMtkOmxAIVPlayer.so
 lib/libMtkOmxCore.so:vendor/lib/libMtkOmxCore.so
 lib/libMtkOmxMp3Dec.so:vendor/lib/libMtkOmxMp3Dec.so
-lib/libMtkOmxVdecEx.so:vendor/lib/libMtkOmxVdecEx.so
 lib/libMtkOmxVenc.so:vendor/lib/libMtkOmxVenc.so
 lib/libstagefrighthw.so:vendor/lib/libstagefrighthw.so
 lib/libSwJpgCodec.so:vendor/lib/libSwJpgCodec.so

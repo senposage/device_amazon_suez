@@ -831,6 +831,7 @@ service vendor.drm-widevine-hal-1-1 /vendor/bin/hw/android.hardware.drm@1.1-serv
     ioprio rt 4
     writepid /dev/cpuset/foreground/tasks
     setenv LD_LIBRARY_PATH /vendor/lib/widevine_priv
+    setenv LD_PRELOAD /vendor/lib/libsuez_drm_compat.so
 
 service wmtLoader /vendor/bin/wmt_loader
     user root

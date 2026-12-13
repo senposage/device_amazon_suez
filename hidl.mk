@@ -43,10 +43,8 @@ PRODUCT_PACKAGES += \
     android.hardware.configstore@1.1-service
 
 # DRM
-# android.hardware.drm@1.1-service.clearkey/widevine were never real build
-# targets in this tree -- android.hardware.drm@1.0-service is the one
-# generic HAL that loads whichever vendor mediadrm plugin matches the
-# requested scheme, see manifest.xml for the matching fix.
+# Build the generic HAL here. The Widevine 1.1 service and its private
+# libraries come from the pinned Suez release blobs in proprietary-files.txt.
 PRODUCT_PACKAGES += \
     android.hardware.drm@1.0-impl \
     android.hardware.drm@1.0-service
