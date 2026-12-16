@@ -63,3 +63,44 @@ Chrome surface reserves four. The native SurfaceView test uses a different
 reservation and completes. Fullscreen/overlay command-line tests did not
 resolve the Chrome path. Do not misreport counts or reduce the decoder's
 minimum without validating buffer lifetime and sustained playback.
+
+## Chrome AVC buffer negotiation
+
+On 13 December, a Chrome Bitmovin playback trace showed the ordinary Suez AVC
+component reject counts 10 through 7 before registering any output buffer.
+The decoder checks the requested increase against a private extra-buffer
+allowance. A temporary test set that allowance and synchronized the internal
+port count after SetParameter accepted the request; all 10 initial buffers
+registered, followed by 23 on format change, and the user confirmed playback.
+This uses the exact checked-in Suez AVC binary; Android.mk checks its SHA-256
+because the workaround depends on that binary's private layout. The production
+change is restricted to the observed six-buffer, three-minimum configuration.
+
+This is a non-secure AVC result. It does not establish secure L1 playback,
+protected composition, other decoder versions, or long-duration stability.
+
+## Secure HEVC resume and picture-in-picture investigation
+
+On Suez, Prime Video resumed with a black screen after its first decoded frames
+were dropped as late. The secure decoder then stopped returning output until a
+seek flushed both ports. A property-gated ACodec experiment that submits those
+discarded secure HEVC frames to the surface was tested on-device and allowed
+full-screen playback to resume. It is diagnostic: it can present frames the
+player intended to skip and has not been validated for extended playback or
+other applications. It must not be treated as a finished production fix.
+
+The test also used the Karnak secure HEVC decoder and the separately staged
+`experiments/decoder_proxy_hevc_pool_test.c` with
+`debug.suez.hevc.pool=1`. That file is retained for reproducibility and is not
+included in Android.mk. Its private decoder offsets require the exact donor
+binary and need further validation; the normal ROM build does not contain this
+experimental HEVC path. The ACodec experiment is gated by
+`debug.suez.hevc.renderdrop=1`.
+
+Protected picture-in-picture remains black. SurfaceFlinger and the HWC1 dump
+showed the protected video being assigned client composition in PiP, while the
+same source used hardware composition full-screen. The vendor hardware-support
+query accepted the captured PiP dimensions and rotation; layer grouping, plane
+availability and other HWC constraints remain under investigation. Do not
+force protected video into GPU composition or substitute unmatched graphics
+libraries.
