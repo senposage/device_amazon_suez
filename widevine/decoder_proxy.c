@@ -31,6 +31,38 @@ static OMX_ERRORTYPE secure_parameter(OMX_HANDLETYPE c, OMX_INDEXTYPE idx, OMX_P
     }
     return rc;
 }
+/* This layout is specific to the checked-in Suez AVC decoder. Android 11's
+ * SurfaceTexture may require more buffers than the decoder's default pool.
+ * Allow its own port-definition code to accept the request, then synchronize
+ * the count used by UseBuffer, which otherwise remains at the old value. */
+static OMX_ERRORTYPE (*normal_set_parameter)(OMX_HANDLETYPE, OMX_INDEXTYPE, OMX_PTR);
+static OMX_ERRORTYPE suez_normal_set_parameter(OMX_HANDLETYPE h, OMX_INDEXTYPE index, OMX_PTR data) {
+    OMX_COMPONENTTYPE *component = h;
+    OMX_PARAM_PORTDEFINITIONTYPE *port = data;
+    if (index == OMX_IndexParamPortDefinition && port && port->nPortIndex == 1 && component->pComponentPrivate) {
+        unsigned char *state = component->pComponentPrivate;
+        OMX_U32 *actual = (OMX_U32 *)(state + 500);
+        OMX_U32 *registered = (OMX_U32 *)(state + 592);
+        OMX_U32 *populated = (OMX_U32 *)(state + 516);
+        OMX_U32 *extra = (OMX_U32 *)(state + 5184);
+        OMX_U32 requested = port->nBufferCountActual;
+        if (*actual == 6 && *registered == 0 && *populated == 0 && *extra == 0 &&
+            port->nBufferCountMin == 3 && requested >= 7 && requested <= 10 &&
+            port->format.video.nFrameWidth == *(OMX_U32 *)(state + 532) &&
+            port->format.video.nFrameHeight == *(OMX_U32 *)(state + 536)) {
+            *extra = requested - *actual;
+            OMX_ERRORTYPE rc = normal_set_parameter(h, index, data);
+            if (rc != OMX_ErrorNone) {
+                *extra = 0;
+            } else if (*actual == 6 && *registered == 0 && *populated == 0) {
+                *actual = requested;
+            }
+            return rc;
+        }
+    }
+    return normal_set_parameter(h, index, data);
+}
+
 struct pending { void *component; void *library; };
 static struct pending pending[64];
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
@@ -49,6 +81,10 @@ void *MtkOmxComponentCreate(const char *name) {
         original_parameter = codec->GetParameter;
         codec->GetExtensionIndex = secure_extension;
         codec->GetParameter = secure_parameter;
+    } else if (!strcmp(name, "OMX.MTK.VIDEO.DECODER.AVC")) {
+        OMX_COMPONENTTYPE *codec = (OMX_COMPONENTTYPE *)component;
+        normal_set_parameter = codec->SetParameter;
+        codec->SetParameter = suez_normal_set_parameter;
     }
     pthread_mutex_lock(&lock);
     unsigned i;
