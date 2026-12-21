@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "$#" -ne 4 ]; then
-    printf 'Usage: %s TARGET_FILES.zip LONG_20260810.zip MAGISK_INSTALLER.zip OUTPUT.zip\n' "$0" >&2
+    printf 'Usage: %s TARGET_FILES.zip VERIFIED_GRAPHICS_OTA_OR_DIR MAGISK_INSTALLER.zip OUTPUT.zip\n' "$0" >&2
     exit 2
 fi
 target_zip=$(realpath "$1")
-graphics_zip=$(realpath "$2")
+graphics_input=$(realpath "$2")
 installer=$(realpath "$3")
 output=$(realpath -m "$4")
 test ! -e "$output"
@@ -30,7 +30,11 @@ work=$(mktemp -d "$out/suez-ota.XXXXXXXX")
 printf 'Packaging in %s\n' "$work"
 mkdir "$work/target"
 unzip -q "$target_zip" -d "$work/target"
-python3 "$device/tools/verify_graphics_ota.py" "$graphics_zip" --stage-system "$work/target/SYSTEM"
+if [ -d "$graphics_input" ]; then
+    python3 "$device/tools/stage_matched_graphics.py" "$graphics_input" "$work/target/SYSTEM"
+else
+    python3 "$device/tools/verify_graphics_ota.py" "$graphics_input" --stage-system "$work/target/SYSTEM"
+fi
 rm -- "$work/target/IMAGES/system.img" "$work/target/IMAGES/system.map"
 add_img_to_target_files -a "$work/target"
 ota_from_target_files --backup true --extracted_input_target_files "$work/target" \

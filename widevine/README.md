@@ -83,19 +83,20 @@ protected composition, other decoder versions, or long-duration stability.
 
 On Suez, Prime Video resumed with a black screen after its first decoded frames
 were dropped as late. The secure decoder then stopped returning output until a
-seek flushed both ports. A property-gated ACodec experiment that submits those
-discarded secure HEVC frames to the surface was tested on-device and allowed
-full-screen playback to resume. It is diagnostic: it can present frames the
-player intended to skip and has not been validated for extended playback or
-other applications. It must not be treated as a finished production fix.
+seek flushed both ports. The paired ACodec and SurfaceFlinger workaround queues
+player-discarded protected HEVC frames with a sentinel timestamp; SurfaceFlinger
+rejects and returns those buffers without displaying stale video. The buffer
+and fence follow its existing rejected-buffer path. Device testing confirmed
+resume without the previous replay burst or lasting audio/video drift, although
+video can start a little after audio while the decoder catches up. Disable the
+paired behavior with `debug.suez.hevc.discard=0` for diagnosis.
+`debug.suez.hevc.renderdrop=0` disables the ACodec workaround entirely.
+Both changes must be built and deployed together.
 
-The test also used the Karnak secure HEVC decoder and the separately staged
-`experiments/decoder_proxy_hevc_pool_test.c` with
-`debug.suez.hevc.pool=1`. That file is retained for reproducibility and is not
-included in Android.mk. Its private decoder offsets require the exact donor
-binary and need further validation; the normal ROM build does not contain this
-experimental HEVC path. The ACodec experiment is gated by
-`debug.suez.hevc.renderdrop=1`.
+The device proxy enables the tested Karnak secure HEVC buffer negotiation by
+default; `debug.suez.hevc.pool=0` disables it for diagnosis. Its private decoder
+offsets depend on the exact donor binary, whose SHA-256 is checked at build
+time. The snapshot in `experiments/` records the earlier test implementation.
 
 Protected picture-in-picture remains black. SurfaceFlinger and the HWC1 dump
 showed the protected video being assigned client composition in PiP, while the

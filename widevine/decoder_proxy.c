@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <android/log.h>
 #include <string.h>
+#include <sys/system_properties.h>
 #include <OMX_Component.h>
 struct usage_params { OMX_U32 size; OMX_VERSIONTYPE version; OMX_U32 port; OMX_U32 usage; };
 static OMX_ERRORTYPE (*original_extension)(OMX_HANDLETYPE, OMX_STRING, OMX_INDEXTYPE *);
@@ -63,11 +64,44 @@ static OMX_ERRORTYPE suez_normal_set_parameter(OMX_HANDLETYPE h, OMX_INDEXTYPE i
     return normal_set_parameter(h, index, data);
 }
 
+
+static OMX_ERRORTYPE (*hevc_get_orig)(OMX_HANDLETYPE, OMX_INDEXTYPE, OMX_PTR);
+static OMX_ERRORTYPE (*hevc_set_orig)(OMX_HANDLETYPE, OMX_INDEXTYPE, OMX_PTR);
+static int hevc_pool_enabled(void) {
+    char value[PROP_VALUE_MAX] = {};
+    return __system_property_get("debug.suez.hevc.pool", value) == 0 || value[0] != '0';
+}
+static OMX_ERRORTYPE hevc_get(OMX_HANDLETYPE h, OMX_INDEXTYPE i, OMX_PTR p) {
+    OMX_ERRORTYPE rc=hevc_get_orig(h,i,p);
+    if(rc==OMX_ErrorNone && i==OMX_IndexParamPortDefinition && p) {
+        OMX_PARAM_PORTDEFINITIONTYPE *d=p; if(d->nPortIndex==1) {
+            if(hevc_pool_enabled() && (d->nBufferCountActual==5 || d->nBufferCountActual==13) && d->nBufferCountMin<9) d->nBufferCountMin=9;
+        }
+    }
+    if(rc==OMX_ErrorNone && usage_index && i==usage_index && p) {
+        struct usage_params *u=p; if(u->size>=sizeof(*u) && u->port==1) { u->usage &= ~0x10000033U; u->usage |= 0x01004000U; }
+    }
+    return rc;
+}
+static OMX_ERRORTYPE hevc_set(OMX_HANDLETYPE h, OMX_INDEXTYPE i, OMX_PTR p) {
+    OMX_COMPONENTTYPE *c=h; OMX_PARAM_PORTDEFINITIONTYPE *d=p;
+    if(i==OMX_IndexParamPortDefinition && d && d->nPortIndex==1 && c->pComponentPrivate) {
+        unsigned char *v=c->pComponentPrivate; unsigned *count=(unsigned *)(v+500), *registered=(unsigned *)(v+592), *populated=(unsigned *)(v+516), *extra=(unsigned *)(v+4504);
+        unsigned prior=*count, requested=d->nBufferCountActual, oldextra=*extra;
+        int adjust=hevc_pool_enabled() && prior==5 && !*registered && !*populated && !oldextra && d->nBufferCountMin==9 && requested>=10 && requested<=16;
+        if(adjust) *extra=requested-prior;
+        OMX_ERRORTYPE rc=hevc_set_orig(h,i,p);
+        if(adjust) { if(rc!=OMX_ErrorNone) *extra=oldextra; else if(*count==prior && !*registered && !*populated) *count=requested; }
+        return rc;
+    }
+    return hevc_set_orig(h,i,p);
+}
+
 struct pending { void *component; void *library; };
 static struct pending pending[64];
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 void *MtkOmxComponentCreate(const char *name) {
-    const char *library=strcmp(name,"OMX.MTK.VIDEO.DECODER.AVC.secure")==0
+    const char *library=(!strcmp(name,"OMX.MTK.VIDEO.DECODER.AVC.secure") || !strcmp(name,"OMX.MTK.VIDEO.DECODER.HEVC.secure"))
         ? "libsuez_wv_karnak.so" : "libsuez_vdec_original.so";
     void *lib=dlopen(library,RTLD_NOW|RTLD_LOCAL);
     if(!lib) { __android_log_print(4,"SuezDecoderCompat","suez-decoder: load %s failed: %s\n",library,dlerror()); return NULL; }
@@ -75,7 +109,12 @@ void *MtkOmxComponentCreate(const char *name) {
     if(!create) { __android_log_print(4,"SuezDecoderCompat","suez-decoder: create symbol missing\n"); dlclose(lib); return NULL; }
     void *component=create(name);
     if(!component) { __android_log_print(4,"SuezDecoderCompat","suez-decoder: create %s failed\n",name); dlclose(lib); return NULL; }
-    if (!strcmp(name, "OMX.MTK.VIDEO.DECODER.AVC.secure")) {
+    if (!strcmp(name, "OMX.MTK.VIDEO.DECODER.HEVC.secure")) {
+        OMX_COMPONENTTYPE *codec = (OMX_COMPONENTTYPE *)component;
+        original_extension=codec->GetExtensionIndex; codec->GetExtensionIndex=secure_extension;
+        hevc_get_orig=codec->GetParameter; codec->GetParameter=hevc_get;
+        hevc_set_orig=codec->SetParameter; codec->SetParameter=hevc_set;
+    } else if (!strcmp(name, "OMX.MTK.VIDEO.DECODER.AVC.secure")) {
         OMX_COMPONENTTYPE *codec = (OMX_COMPONENTTYPE *)component;
         original_extension = codec->GetExtensionIndex;
         original_parameter = codec->GetParameter;

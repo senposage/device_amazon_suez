@@ -6,6 +6,12 @@ ifneq ($(SUEZ_VDEC_SHA256),82816d235f98e6fada4fde63897cf8651df4db3d1e517fdc8f508
 $(error Unexpected Suez AVC decoder; revalidate the buffer-accounting workaround)
 endif
 
+# Secure HEVC buffer accounting below depends on this exact donor layout.
+SUEZ_WV_HEVC_SHA256 := $(shell sha256sum $(LOCAL_PATH)/../prebuilts/widevine/libsuez_wv_karnak.so | cut -d' ' -f1)
+ifneq ($(SUEZ_WV_HEVC_SHA256),f677043ea59592e202c97ade6249e82e69d2f04fe157c8faf9194a35f65f1e54)
+$(error Unexpected secure HEVC decoder; revalidate the buffer-accounting workaround)
+endif
+
 include $(CLEAR_VARS)
 LOCAL_MODULE := libMtkOmxVdecEx
 LOCAL_SRC_FILES := decoder_proxy.c
