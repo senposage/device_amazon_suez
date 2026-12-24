@@ -14,7 +14,7 @@ repo sync -c
 bash device/amazon/suez/release/20261129-quiet/apply-platform-patches.sh
 ```
 
-The patch script checks every project revision and patch before changing the checkout. The patch set carries the release changes for Soong, AudioFlinger, native graphics and sensors, HAL interfaces, Gallery2, NetworkStack, Keymaster, libhidl, and the Lineage kernel build rules.
+The patch script checks every project revision and patch before changing the checkout. The patch set carries the release changes for Soong, AudioFlinger, native graphics and sensors, HAL interfaces, Camera2, Gallery2, NetworkStack, Keymaster, libhidl, and the Lineage kernel build rules.
 
 The original build used the manifest's Linaro project and SDK tools. Provide the legacy clang prebuilt with compatible host ncurses and tinfo libraries if your host requires them. Keep host library links local to the checkout.
 
