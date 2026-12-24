@@ -1,0 +1,4 @@
+# Volatile stand-in for /misc. TWRP never clears the real one, so a
+# "boot-recovery" note there would send every start back to recovery.
+on post-fs
+    copy /vendor/etc/misc_empty.bin /dev/misc_bcb

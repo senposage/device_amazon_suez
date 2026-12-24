@@ -125,6 +125,11 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     bromite-webview
 
+# Volatile /misc stand-in, see init.suez.misc.rc
+PRODUCT_COPY_FILES += \
+    $(DEVICE)/rootdir/etc/init.suez.misc.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.suez.misc.rc \
+    $(DEVICE)/rootdir/etc/misc_empty.bin:$(TARGET_COPY_OUT_VENDOR)/etc/misc_empty.bin
+
 # Camera
 PRODUCT_COPY_FILES += \
     $(DEVICE)/rootdir/etc/init.suez.camera-video.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.suez.camera-video.rc

@@ -29,3 +29,4 @@
 /dev/block/platform/mtk-msdc.0/by-name/recovery      /recovery       emmc  defaults defaults
 /dev/block/platform/mtk-msdc.0/by-name/tee1          /tee1           emmc  defaults defaults
 /dev/block/platform/mtk-msdc.0/by-name/tee2          /tee2           emmc  defaults defaults
+/dev/misc_bcb                                         /misc           emmc  defaults defaults
