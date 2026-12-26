@@ -20,6 +20,8 @@ cd /home/legit-su/android-suez
 export OUT_DIR=out-suez-camera-mic
 # Keep test checkouts under artifacts out of Android makefile discovery.
 touch artifacts/.find-ignore
+# Apply or verify the Camera2 and plain-recovery platform fixes.
+bash device/amazon/suez/tools/apply-pr1-platform.sh
 source build/envsetup.sh
 lunch lineage_suez-userdebug
 m -j5 target-files-package otatools
