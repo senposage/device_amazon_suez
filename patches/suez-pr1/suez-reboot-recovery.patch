@@ -1,0 +1,43 @@
+diff --git a/init/reboot.cpp b/init/reboot.cpp
+index 2db0889b9..d6d46950e 100644
+--- a/init/reboot.cpp
++++ b/init/reboot.cpp
+@@ -991,17 +991,27 @@ void HandlePowerctlMessage(const std::string& command) {
+                                << err;
+                 }
+             } else if (reboot_target == "recovery") {
+-                bootloader_message boot = {};
+-                if (std::string err; !read_bootloader_message(&boot, &err)) {
+-                    LOG(ERROR) << "Failed to read bootloader message: " << err;
+-                }
+-                // Update the boot command field if it's empty, and preserve
+-                // the other arguments in the bootloader message.
+-                if (!CommandIsPresent(&boot)) {
+-                    strlcpy(boot.command, "boot-recovery", sizeof(boot.command));
+-                    if (std::string err; !write_bootloader_message(boot, &err)) {
+-                        LOG(ERROR) << "Failed to set bootloader message: " << err;
+-                        return;
++                // Ammonet uses the reboot reason for a plain recovery request.
++                // Do not persist boot-recovery on Suez: its TWRP may not clear
++                // the real BCB, which can trap subsequent boots in recovery.
++                // Other recovery commands retain their normal BCB handling.
++                const bool suezPlainRecovery = cmd_params.size() == 2 &&
++                        android::base::GetProperty("ro.product.device", "") == "suez";
++                if (suezPlainRecovery) {
++                    LOG(INFO) << "Suez: rebooting to recovery without writing the BCB";
++                } else {
++                    bootloader_message boot = {};
++                    if (std::string err; !read_bootloader_message(&boot, &err)) {
++                        LOG(ERROR) << "Failed to read bootloader message: " << err;
++                    }
++                    // Update the boot command field if it's empty, and preserve
++                    // the other arguments in the bootloader message.
++                    if (!CommandIsPresent(&boot)) {
++                        strlcpy(boot.command, "boot-recovery", sizeof(boot.command));
++                        if (std::string err; !write_bootloader_message(boot, &err)) {
++                            LOG(ERROR) << "Failed to set bootloader message: " << err;
++                            return;
++                        }
+                     }
+                 }
+             } else if (reboot_target == "sideload" || reboot_target == "sideload-auto-reboot" ||
