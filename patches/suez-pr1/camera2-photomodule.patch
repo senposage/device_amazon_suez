@@ -1,0 +1,16 @@
+diff --git a/src/com/android/camera/one/config/OneCameraFeatureConfigCreator.java b/src/com/android/camera/one/config/OneCameraFeatureConfigCreator.java
+index dc7f900..2edcc18 100644
+--- a/src/com/android/camera/one/config/OneCameraFeatureConfigCreator.java
++++ b/src/com/android/camera/one/config/OneCameraFeatureConfigCreator.java
+@@ -40,8 +40,9 @@ public class OneCameraFeatureConfigCreator {
+      */
+     public static OneCameraFeatureConfig createDefault(ContentResolver contentResolver,
+             MemoryManager memoryManager) {
+-        // Enable CaptureModule on all M devices.
+-        boolean useCaptureModule = true;
++        // The suez rear camera never finishes a still capture in CaptureModule.
++        // Use PhotoModule (Camera1 API) instead.
++        boolean useCaptureModule = false;
+         Log.i(TAG, "CaptureModule? " + useCaptureModule);
+ 
+         // HDR+ has multiple levels of support.

@@ -125,6 +125,15 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     bromite-webview
 
+# The device-tree PR requires both platform changes. Do not silently build
+# a ROM that advertises the fixes without including them.
+ifneq ($(shell grep -Fq 'boolean useCaptureModule = false;' packages/apps/Camera2/src/com/android/camera/one/config/OneCameraFeatureConfigCreator.java 2>/dev/null && echo yes),yes)
+$(error Apply patches/suez-pr1 using device/amazon/suez/tools/apply-pr1-platform.sh before building)
+endif
+ifneq ($(shell grep -Fq 'Suez: rebooting to recovery without writing the BCB' system/core/init/reboot.cpp 2>/dev/null && echo yes),yes)
+$(error Apply patches/suez-pr1 using device/amazon/suez/tools/apply-pr1-platform.sh before building)
+endif
+
 # Camera
 PRODUCT_COPY_FILES += \
     $(DEVICE)/rootdir/etc/init.suez.camera-video.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.suez.camera-video.rc
